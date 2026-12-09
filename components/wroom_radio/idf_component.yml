@@ -1,0 +1,8 @@
+dependencies:
+  espressif/esp_wifi_remote:
+    version: "*"
+  espressif/es8311:
+    version: "==1.0.0"
+  espressif/esp_hosted:
+    version: "==2.13.1"
+    override_path: "/Users/famiclone/Projects/cyberdeck/tmp/esp_hosted"

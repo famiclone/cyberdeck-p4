@@ -1,0 +1,22 @@
+[build]
+target = "riscv32imafc-unknown-none-elf"
+
+[target.riscv32imafc-unknown-none-elf]
+rustflags = [
+    "-C", "relocation-model=pic",
+    "-C", "target-feature=-relax",
+    "-C", "link-arg=-pie",
+    "-C", "link-arg=--no-relax",
+    "-C", "link-arg=--no-dynamic-linker",
+    "-C", "link-arg=--no-undefined",
+    "-C", "link-arg=--gc-sections",
+    "-C", "link-arg=-z",
+    "-C", "link-arg=max-page-size=64",
+    "-C", "link-arg=-z",
+    "-C", "link-arg=notext",
+    "-C", "link-arg=-e_cyberdeck_app_entry",
+]
+
+[unstable]
+build-std = ["core", "alloc", "compiler_builtins"]
+build-std-features = ["compiler-builtins-mem"]

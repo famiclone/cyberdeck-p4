@@ -1,0 +1,12 @@
+[package]
+name = "cyberdeck-sdk"
+version = "0.1.0"
+edition = "2021"
+
+[features]
+default = []
+graphics = ["dep:embedded-graphics"]
+
+[dependencies]
+cyberdeck-abi = { path = "../abi" }
+embedded-graphics = { version = "0.8", default-features = false, optional = true }

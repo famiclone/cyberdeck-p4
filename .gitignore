@@ -1,0 +1,6 @@
+/target/
+/apps/**/target/
+/.embuild/
+/tmp/
+.DS_Store
+TASK_SPEC.md

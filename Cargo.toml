@@ -1,0 +1,36 @@
+[workspace]
+exclude = ["apps"]
+
+[package]
+name = "p4-cyberdeck"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+anyhow = "1"
+cyberdeck-abi = { path = "apps/abi" }
+esp-idf-sys = { version = "0.36.1", features = ["binstart"] }
+ab_glyph_rasterizer = "0.1"
+embedded-graphics = "0.8"
+profont = "0.7"
+ttf-parser = "0.25"
+
+[build-dependencies]
+embuild = "0.33"
+
+[package.metadata.esp-idf-sys]
+mcu = "esp32p4"
+esp_idf_version = "v5.4"
+esp_idf_sdkconfig_defaults = ["sdkconfig.defaults"]
+
+[[package.metadata.esp-idf-sys.extra_components]]
+component_dirs = ["components/usb_kbd", "components/wroom_radio"]
+bindings_header = "components/usb_kbd/usb_kbd.h"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+debug = true
+strip = false

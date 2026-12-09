@@ -1,0 +1,28 @@
+[workspace]
+resolver = "2"
+members = [
+    "abi",
+    "sdk",
+    "paint",
+    "vim",
+    "desktop",
+    "doom",
+    "ltop",
+    "jelly",
+]
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = "symbols"
+
+[profile.release.package.doom]
+opt-level = 3
+
+[profile.release.package.jelly]
+opt-level = 3
+
+[profile.release.package.libm]
+opt-level = 3
