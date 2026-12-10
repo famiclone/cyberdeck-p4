@@ -9,6 +9,7 @@ members = [
     "doom",
     "ltop",
     "jelly",
+    "icefrog",
 ]
 
 [profile.release]

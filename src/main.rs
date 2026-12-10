@@ -2548,6 +2548,7 @@ fn render_terminal(
     display: &mut Ili9488,
     prev_rows: &mut Vec<String>,
     text: &str,
+    cursor_off: Option<usize>,
     cfg: &config::UserConfig,
 ) -> Result<()> {
     let font = cfg.system_font();
@@ -2566,20 +2567,35 @@ fn render_terminal(
             highlight_shell_prompt_line(raw_line).unwrap_or_else(|| raw_line.to_string());
         if is_last {
             let first_row = wrapped_lines.len();
-            // Cursor position is computed from the text WITHOUT the ghost suggestion.
-            let mut plain_rows: Vec<String> = Vec::new();
-            wrap_ansi_line(&line_buf, max_cols, &mut plain_rows);
-            let last_vis = plain_rows.last().map_or(0, |r| ansi_visible_len(r));
-            cursor_pos = if last_vis >= max_cols {
-                (first_row + plain_rows.len(), 0)
-            } else {
-                (first_row + plain_rows.len().saturating_sub(1), last_vis)
-            };
-            // Ghost-text suggestion shown after the cursor (never stored in the buffer).
+            // Split the prompt line into prompt prefix and typed input (if it is a prompt line).
+            let mut prompt_vis = 0usize;
+            let mut input_part: Option<&str> = None;
             if let Some(rest) = raw_line.strip_prefix("\x1b[90m") {
                 if let Some(sep) = rest.find(">\x1b[0m ") {
-                    let input = &rest[sep + ">\x1b[0m ".len()..];
-                    if let Some(suffix) = lazybox::inline_suggestion_suffix(input) {
+                    prompt_vis = rest[..sep].chars().count() + 2; // path + ">" + " "
+                    input_part = Some(&rest[sep + ">\x1b[0m ".len()..]);
+                }
+            }
+            // Cursor position comes from the text WITHOUT the ghost suggestion.
+            let at_end = match (input_part, cursor_off) {
+                (Some(inp), Some(off)) => off >= inp.len(),
+                _ => true,
+            };
+            let total_vis = match (input_part, cursor_off) {
+                (Some(inp), Some(off)) if off < inp.len() => {
+                    let mut o = off;
+                    while o > 0 && !inp.is_char_boundary(o) {
+                        o -= 1;
+                    }
+                    prompt_vis + inp[..o].chars().count()
+                }
+                _ => ansi_visible_len(&line_buf),
+            };
+            cursor_pos = (first_row + total_vis / max_cols, total_vis % max_cols);
+            // Ghost-text suggestion only when the cursor is at the end of the input.
+            if at_end {
+                if let Some(inp) = input_part {
+                    if let Some(suffix) = lazybox::inline_suggestion_suffix(inp) {
                         line_buf.push_str("\x1b[90m");
                         line_buf.push_str(&suffix);
                         line_buf.push_str("\x1b[0m");
@@ -2747,7 +2763,7 @@ fn render_term_tab(
     if let Some(ref mut pager) = tab.pager {
         render_pager(display, prev_rows, pager, cfg)
     } else {
-        render_terminal(display, prev_rows, &tab.buffer, cfg)
+        render_terminal(display, prev_rows, &tab.buffer, Some(tab.shell.cursor_off), cfg)
     }
 }
 
@@ -3246,14 +3262,14 @@ fn open_or_focus_elf(
             render_top_tabs(display, tabs, *active_tab, cfg)?;
             redraw_active_workspace(display, &mut tabs[*active_tab], prev_term_rows, cfg)?;
         } else if let AppTab::Term(t) = &tabs[*active_tab] {
-            render_terminal(display, prev_term_rows, &t.buffer, cfg)?;
+            render_terminal(display, prev_term_rows, &t.buffer, Some(t.shell.cursor_off), cfg)?;
         }
         return Ok(Ok(()));
     }
 
     if tabs.len() >= MAX_TABS {
         if let AppTab::Term(t) = &tabs[*active_tab] {
-            render_terminal(display, prev_term_rows, &t.buffer, cfg)?;
+            render_terminal(display, prev_term_rows, &t.buffer, Some(t.shell.cursor_off), cfg)?;
         }
         return Ok(Ok(()));
     }
@@ -3733,7 +3749,7 @@ fn main() -> Result<()> {
                     last_blink_us = now;
                     let v = CURSOR_VISIBLE.load(Ordering::Relaxed);
                     CURSOR_VISIBLE.store(!v, Ordering::Relaxed);
-                    render_terminal(&mut display, &mut prev_term_rows, &t.buffer, &cfg)?;
+                    render_terminal(&mut display, &mut prev_term_rows, &t.buffer, Some(t.shell.cursor_off), &cfg)?;
                 }
             }
         }
@@ -4214,6 +4230,16 @@ fn main() -> Result<()> {
                     tab.shell.history_up(&mut tab.buffer);
                 } else if evt.keycode == 0x51 {
                     tab.shell.history_down(&mut tab.buffer);
+                } else if evt.keycode == 0x50 {
+                    tab.shell.cursor_left(&tab.buffer);
+                } else if evt.keycode == 0x4F {
+                    tab.shell.cursor_right(&tab.buffer);
+                } else if evt.keycode == 0x4A || ((evt.modifiers & 0x11) != 0 && evt.keycode == 0x04) {
+                    tab.shell.cursor_home();
+                } else if evt.keycode == 0x4D || ((evt.modifiers & 0x11) != 0 && evt.keycode == 0x08) {
+                    tab.shell.cursor_end(&tab.buffer);
+                } else if evt.keycode == 0x4C {
+                    tab.shell.delete_char(&mut tab.buffer);
                 } else {
                     match evt.ascii {
                         b'\t' => {
@@ -4226,10 +4252,12 @@ fn main() -> Result<()> {
                             tab.shell.clear_input(&mut tab.buffer);
                         }
                         b'\n' => {
-                            if let Some(suffix) =
-                                lazybox::inline_suggestion_suffix(tab.shell.current_input(&tab.buffer))
-                            {
-                                tab.buffer.push_str(&suffix);
+                            if tab.shell.cursor_at_end(&tab.buffer) {
+                                if let Some(suffix) = lazybox::inline_suggestion_suffix(
+                                    tab.shell.current_input(&tab.buffer),
+                                ) {
+                                    tab.buffer.push_str(&suffix);
+                                }
                             }
                             let cfg_snapshot = cfg;
                             effect = tab.shell.execute_line(&mut tab.buffer, |progress_buf| {
@@ -4237,13 +4265,14 @@ fn main() -> Result<()> {
                                     &mut display,
                                     &mut prev_term_rows,
                                     progress_buf,
+                                    None,
                                     &cfg_snapshot,
                                 );
                             });
                             last_key_us = unsafe { sys::esp_timer_get_time() };
                         }
                         c if (0x20..=0x7E).contains(&c) => {
-                            tab.buffer.push(c as char);
+                            tab.shell.insert_char(&mut tab.buffer, c as char);
                         }
                         _ => {}
                     }
@@ -4253,7 +4282,7 @@ fn main() -> Result<()> {
             match effect {
                 lazybox::ShellEffect::None => {
                     if let AppTab::Term(t) = &tabs[active_tab] {
-                        render_terminal(&mut display, &mut prev_term_rows, &t.buffer, &cfg)?;
+                        render_terminal(&mut display, &mut prev_term_rows, &t.buffer, Some(t.shell.cursor_off), &cfg)?;
                     }
                 }
                 lazybox::ShellEffect::ReloadConfig => {
@@ -4290,7 +4319,7 @@ fn main() -> Result<()> {
                             &cfg,
                         )?;
                     } else if let AppTab::Term(t) = &tabs[active_tab] {
-                        render_terminal(&mut display, &mut prev_term_rows, &t.buffer, &cfg)?;
+                        render_terminal(&mut display, &mut prev_term_rows, &t.buffer, Some(t.shell.cursor_off), &cfg)?;
                     }
                 }
                 lazybox::ShellEffect::OpenElf { elf_path, arg } => {
@@ -4306,7 +4335,7 @@ fn main() -> Result<()> {
                         if let AppTab::Term(t) = &mut tabs[active_tab] {
                             let msg = format!("elf: {}", err);
                             t.shell.print_host_error(&mut t.buffer, &msg);
-                            render_terminal(&mut display, &mut prev_term_rows, &t.buffer, &cfg)?;
+                            render_terminal(&mut display, &mut prev_term_rows, &t.buffer, Some(t.shell.cursor_off), &cfg)?;
                         }
                     }
                 }

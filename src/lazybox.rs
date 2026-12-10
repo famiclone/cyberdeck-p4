@@ -290,6 +290,8 @@ where
 pub struct LazyBox {
     pub cwd: String,
     pub prompt_pos: usize,
+    /// Byte offset of the edit cursor inside `current_input(buffer)`.
+    pub cursor_off: usize,
     history: Vec<String>,
     hist_cursor: Option<usize>,
     vars: BTreeMap<String, String>,
@@ -301,6 +303,7 @@ impl LazyBox {
         let mut lb = Self {
             cwd: String::from(SD_ROOT),
             prompt_pos: 0,
+            cursor_off: 0,
             history: crate::config::load_history(),
             hist_cursor: None,
             vars: BTreeMap::new(),
@@ -342,12 +345,14 @@ impl LazyBox {
         }
         buffer.push_str(&self.prompt_str());
         self.prompt_pos = buffer.len();
+        self.cursor_off = 0;
     }
 
     pub fn clear_screen(&mut self, buffer: &mut String) {
         buffer.clear();
         buffer.push_str(&self.prompt_str());
         self.prompt_pos = buffer.len();
+        self.cursor_off = 0;
     }
 
     pub fn print_host_error(&mut self, buffer: &mut String, msg: &str) {
@@ -378,23 +383,96 @@ impl LazyBox {
         }
     }
 
-    pub fn set_current_input(&self, buffer: &mut String, new_input: &str) {
+    pub fn set_current_input(&mut self, buffer: &mut String, new_input: &str) {
         if self.prompt_pos <= buffer.len() {
             buffer.truncate(self.prompt_pos);
         }
         buffer.push_str(new_input);
+        self.cursor_off = new_input.len();
     }
 
-    pub fn backspace(&self, buffer: &mut String) {
-        if buffer.len() > self.prompt_pos {
-            buffer.pop();
+    /// Cursor offset clamped to the current input and snapped to a char boundary.
+    fn cursor_clamped(&self, buffer: &str) -> usize {
+        let input = self.current_input(buffer);
+        let mut off = self.cursor_off.min(input.len());
+        while off > 0 && !input.is_char_boundary(off) {
+            off -= 1;
+        }
+        off
+    }
+
+    pub fn cursor_left(&mut self, buffer: &str) {
+        let off = self.cursor_clamped(buffer);
+        let input = self.current_input(buffer);
+        self.cursor_off = input[..off]
+            .char_indices()
+            .next_back()
+            .map(|(i, _)| i)
+            .unwrap_or(0);
+    }
+
+    pub fn cursor_right(&mut self, buffer: &str) {
+        let off = self.cursor_clamped(buffer);
+        let input = self.current_input(buffer);
+        self.cursor_off = match input[off..].chars().next() {
+            Some(c) => off + c.len_utf8(),
+            None => off,
+        };
+    }
+
+    pub fn cursor_home(&mut self) {
+        self.cursor_off = 0;
+    }
+
+    pub fn cursor_end(&mut self, buffer: &str) {
+        self.cursor_off = self.current_input(buffer).len();
+    }
+
+    pub fn cursor_at_end(&self, buffer: &str) -> bool {
+        self.cursor_clamped(buffer) >= self.current_input(buffer).len()
+    }
+
+    pub fn insert_char(&mut self, buffer: &mut String, ch: char) {
+        if self.prompt_pos > buffer.len() {
+            return;
+        }
+        let off = self.cursor_clamped(buffer);
+        buffer.insert(self.prompt_pos + off, ch);
+        self.cursor_off = off + ch.len_utf8();
+    }
+
+    pub fn backspace(&mut self, buffer: &mut String) {
+        if self.prompt_pos > buffer.len() {
+            return;
+        }
+        let off = self.cursor_clamped(buffer);
+        let prev = self.current_input(buffer)[..off]
+            .char_indices()
+            .next_back()
+            .map(|(i, _)| i);
+        if let Some(p) = prev {
+            buffer.replace_range(self.prompt_pos + p..self.prompt_pos + off, "");
+            self.cursor_off = p;
         }
     }
 
-    pub fn clear_input(&self, buffer: &mut String) {
+    pub fn delete_char(&mut self, buffer: &mut String) {
+        if self.prompt_pos > buffer.len() {
+            return;
+        }
+        let off = self.cursor_clamped(buffer);
+        if let Some(c) = self.current_input(buffer)[off..].chars().next() {
+            let at = self.prompt_pos + off;
+            buffer.replace_range(at..at + c.len_utf8(), "");
+            self.cursor_off = off;
+        }
+    }
+
+    pub fn clear_input(&mut self, buffer: &mut String) {
         if self.prompt_pos <= buffer.len() {
             buffer.truncate(self.prompt_pos);
         }
+        self.cursor_off = 0;
     }
 
     pub fn history_up(&mut self, buffer: &mut String) {
@@ -1710,6 +1788,7 @@ impl LazyBox {
                     buffer.push_str(&matches.join("  "));
                     self.append_prompt(buffer);
                     buffer.push_str(&line);
+                    self.cursor_off = line.len();
                 }
             }
             return;
@@ -1820,6 +1899,7 @@ impl LazyBox {
                 }
                 self.append_prompt(buffer);
                 buffer.push_str(&line);
+                self.cursor_off = line.len();
             }
         }
     }

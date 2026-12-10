@@ -1,0 +1,11 @@
+[package]
+name = "icefrog"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "icefrog"
+path = "src/main.rs"
+
+[dependencies]
+cyberdeck-sdk = { path = "../sdk" }

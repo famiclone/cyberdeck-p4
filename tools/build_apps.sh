@@ -11,7 +11,7 @@ cargo build --release \
     -Z build-std-features=compiler-builtins-mem
 
 mkdir -p "${OUT_DIR}"
-for app in paint vim desktop doom ltop jelly; do
+for app in paint vim desktop doom ltop jelly icefrog; do
     cp "${APPS_DIR}/target/riscv32imafc-unknown-none-elf/release/${app}" "${OUT_DIR}/${app}.elf"
 done
 

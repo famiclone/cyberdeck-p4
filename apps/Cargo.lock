@@ -82,6 +82,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "icefrog"
+version = "0.1.0"
+dependencies = [
+ "cyberdeck-sdk",
+]
+
+[[package]]
 name = "jelly"
 version = "0.1.0"
 dependencies = [
