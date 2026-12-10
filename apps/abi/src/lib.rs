@@ -3,7 +3,7 @@
 use core::ffi::c_void;
 
 pub const ELF_APP_MAGIC: u32 = 0x4344_4531; // "CDE1"
-pub const ABI_VERSION: u32 = 7;
+pub const ABI_VERSION: u32 = 8;
 
 pub const PROC_KIND_ELF: u8 = 1;
 pub const PROC_KIND_TERM: u8 = 2;
@@ -315,6 +315,18 @@ pub struct HostApi {
     ) -> i32,
     pub http_request: unsafe extern "C" fn(req: *const AbiHttpRequest, out: *mut AbiHttpResponse) -> i32,
     pub http_free: unsafe extern "C" fn(resp: *mut AbiHttpResponse),
+    /// ABI v8: rear expansion bay. Returns 1 if a module is identified (name copied to `name_out`).
+    pub modbay_status: unsafe extern "C" fn(name_out: *mut u8, name_cap: usize) -> i32,
+    /// ABI v8: 1 if the app may run (not module-bound, or its module is connected), else 0.
+    pub modbay_app_available: unsafe extern "C" fn(path_ptr: *const u8, path_len: usize) -> i32,
+    /// ABI v8: sends one command line to the module; returns payload length or negative error.
+    pub modbay_cmd: unsafe extern "C" fn(
+        cmd_ptr: *const u8,
+        cmd_len: usize,
+        out_ptr: *mut u8,
+        out_cap: usize,
+        timeout_ms: u32,
+    ) -> i32,
 }
 
 #[repr(C)]

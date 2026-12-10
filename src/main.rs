@@ -4,6 +4,7 @@ mod font_engine;
 mod http_client;
 mod icons;
 mod lazybox;
+mod modbay;
 mod wallpaper;
 
 use anyhow::Result;
@@ -3681,6 +3682,7 @@ fn main() -> Result<()> {
     }
 
     let _ = mount_sd_info();
+    modbay::init();
     let (mut cfg, _) = config::UserConfig::ensure_and_load();
     let mut rear_btns = RearButtons::new(&cfg);
     let _ = wallpaper::reload(&cfg, true);
@@ -3737,6 +3739,31 @@ fn main() -> Result<()> {
     let mut bar_msg_until: i64 = 0;
 
     loop {
+        // Rear expansion bay: plug/unplug detection + module app auto-install
+        let bay_event = {
+            let mut on_status = |m: &str| {
+                let _ = show_bar_message(&mut display, &cfg, m, true);
+            };
+            modbay::poll(&mut on_status)
+        };
+        if let Some(ev) = bay_event {
+            let (msg, ok) = match ev {
+                modbay::ModEvent::Connected { name, installed } => (
+                    if installed {
+                        format!("Module '{}' connected, app installed", name)
+                    } else {
+                        format!("Module '{}' connected", name)
+                    },
+                    true,
+                ),
+                modbay::ModEvent::Disconnected { name } => {
+                    (format!("Module '{}' disconnected", name), false)
+                }
+                modbay::ModEvent::Error(e) => (format!("Module: {}", e), false),
+            };
+            show_bar_message(&mut display, &cfg, &msg, ok)?;
+            bar_msg_until = unsafe { sys::esp_timer_get_time() } + 2_500_000;
+        }
         if bar_msg_until != 0 && unsafe { sys::esp_timer_get_time() } >= bar_msg_until {
             bar_msg_until = 0;
             render_bottom_bar(&mut display, tray_state, &cfg.theme)?;

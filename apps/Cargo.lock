@@ -135,6 +135,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "scope"
+version = "0.1.0"
+dependencies = [
+ "cyberdeck-sdk",
+ "embedded-graphics",
+]
+
+[[package]]
 name = "vim"
 version = "0.1.0"
 dependencies = [

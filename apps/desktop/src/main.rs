@@ -9,10 +9,10 @@ use alloc::{
     vec::Vec,
 };
 use cyberdeck_sdk::{
-    abi::{APP_FLAG_FAST_TOUCH, APP_FLAG_SINGLETON},
+    abi::{APP_FLAG_FAST_TOUCH, APP_FLAG_NEEDS_TICK, APP_FLAG_SINGLETON},
     config as sdk_cfg, export_app, fs,
     gfx::ThemeRgb666,
-    launch_command, path, AppAction, CyberdeckApp, HostContext, MenuItem, MenuRole,
+    launch_command, modbay, path, AppAction, CyberdeckApp, HostContext, MenuItem, MenuRole,
 };
 use embedded_graphics::{
     pixelcolor::Rgb666,
@@ -583,6 +583,8 @@ struct DesktopEntry {
     icon: Icon16,
     x: i32,
     y: i32,
+    /// `false` for module-bound apps (rear bay) whose module is not connected.
+    available: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -806,6 +808,8 @@ pub struct DesktopApp {
     custom_bg: Option<Rgb666>,
     selected: Option<usize>,
     drag: Option<DragState>,
+    tick_n: u32,
+    bay_connected: bool,
 }
 
 impl DesktopApp {
@@ -1051,6 +1055,8 @@ impl DesktopApp {
                 norm_args.join("\x1f")
             );
             let (icon, has_exact_icon) = load_icon_for(alias_name, &stem);
+            let app_path = format!("/sdcard/{}", canon_app.trim_start_matches('/'));
+            let available = modbay::app_available(&app_path);
 
             if let Some(existing) = entries.iter_mut().find(|e| e.dedup_key == dedup_key) {
                 let replace = (has_exact_icon && !existing.has_exact_icon)
@@ -1069,6 +1075,7 @@ impl DesktopApp {
                     icon,
                     x: -1,
                     y: -1,
+                    available,
                 });
             }
         }
@@ -1149,13 +1156,18 @@ impl DesktopApp {
                         run += 1;
                     }
                     if p != TRANSPARENT {
+                        let color = if entry.available {
+                            icon_color(p)
+                        } else {
+                            theme.mid
+                        };
                         let _ = Rectangle::new(
                             Point::new(sx0 + (ic as i32) * sc, py),
                             Size::new((run as u32) * (sc as u32), sc as u32),
                         )
                         .into_styled(
                             PrimitiveStyleBuilder::new()
-                                .fill_color(icon_color(p))
+                                .fill_color(color)
                                 .build(),
                         )
                         .draw(canvas);
@@ -1182,6 +1194,7 @@ impl DesktopApp {
         let ty = sy0 + sp_w + 2;
         let pill_h = (fh + 2) as u32;
 
+        let label_fg = if entry.available { theme.fg } else { theme.mid };
         if ty - 1 < strip_h && ty + (pill_h as i32) > 0 {
             if is_sel {
                 let pill_x = tx - 3;
@@ -1212,7 +1225,7 @@ impl DesktopApp {
                     dx += 2;
                 }
 
-                let _ = canvas.draw_text_clipped(tx, ty, text_w as u16, &label, theme.fg, None);
+                let _ = canvas.draw_text_clipped(tx, ty, text_w as u16, &label, label_fg, None);
             } else {
                 // Unselected: 1px dark drop shadow + theme.fg text
                 let _ = canvas.draw_text_clipped(
@@ -1223,7 +1236,7 @@ impl DesktopApp {
                     theme.bg,
                     None,
                 );
-                let _ = canvas.draw_text_clipped(tx, ty, text_w as u16, &label, theme.fg, None);
+                let _ = canvas.draw_text_clipped(tx, ty, text_w as u16, &label, label_fg, None);
             }
         }
     }
@@ -1405,11 +1418,26 @@ impl DesktopApp {
         }
     }
 
-    fn launch_selected(&self) {
+    fn launch_entry(&self, ctx: &HostContext<'_>, idx: usize) {
+        let Some(ent) = self.entries.get(idx) else {
+            return;
+        };
+        if ent.available {
+            let _ = launch_command(&ent.alias);
+        } else {
+            let items = [
+                MenuItem::new(90, "RP2040 module not connected").disabled(),
+                MenuItem::new(91, "Plug it into the rear expansion bay").disabled(),
+                MenuItem::new(92, "OK").role(MenuRole::Info),
+            ];
+            let title = format!("{} // INACTIVE", ent.alias);
+            let _ = ctx.open_menu(&title, &items, 2);
+        }
+    }
+
+    fn launch_selected(&self, ctx: &HostContext<'_>) {
         if let Some(idx) = self.selected {
-            if let Some(ent) = self.entries.get(idx) {
-                let _ = launch_command(&ent.alias);
-            }
+            self.launch_entry(ctx, idx);
         }
     }
 
@@ -1470,6 +1498,8 @@ impl CyberdeckApp for DesktopApp {
             custom_bg: None,
             selected: None,
             drag: None,
+            tick_n: 0,
+            bay_connected: modbay::is_connected(),
         };
         app.sync_font_metrics(ctx);
         app.reload_all();
@@ -1481,7 +1511,23 @@ impl CyberdeckApp for DesktopApp {
     }
 
     fn flags(&self) -> u32 {
-        APP_FLAG_SINGLETON | APP_FLAG_FAST_TOUCH
+        APP_FLAG_SINGLETON | APP_FLAG_FAST_TOUCH | APP_FLAG_NEEDS_TICK
+    }
+
+    fn on_tick(&mut self, ctx: &mut HostContext<'_>) -> AppAction {
+        self.tick_n = self.tick_n.wrapping_add(1);
+        if self.tick_n % 16 != 0 || self.drag.is_some() {
+            return AppAction::None;
+        }
+        let now = modbay::is_connected();
+        if now != self.bay_connected {
+            // Module plugged/unplugged: re-scan aliases (new app may be installed) and redraw.
+            self.bay_connected = now;
+            self.reload_all();
+            let theme = Self::theme(ctx);
+            self.render_region(ctx, &theme, 0, WORKSPACE_Y, LCD_WIDTH, WORKSPACE_H);
+        }
+        AppAction::None
     }
 
     fn render_full(&mut self, ctx: &mut HostContext<'_>) {
@@ -1505,7 +1551,7 @@ impl CyberdeckApp for DesktopApp {
                 if drag.dragging {
                     self.save_desktop_config();
                 } else if drag.idx < self.entries.len() {
-                    let _ = launch_command(&self.entries[drag.idx].alias);
+                    self.launch_entry(ctx, drag.idx);
                 }
             }
             return AppAction::None;
@@ -1607,14 +1653,14 @@ impl CyberdeckApp for DesktopApp {
                 if self.selected.is_none() && !self.entries.is_empty() {
                     self.set_selected(ctx, Some(0));
                 } else {
-                    self.launch_selected();
+                    self.launch_selected(ctx);
                 }
             }
             b'1'..=b'9' => {
                 let idx = (ascii - b'1') as usize;
                 if idx < self.entries.len() {
                     self.set_selected(ctx, Some(idx));
-                    self.launch_selected();
+                    self.launch_selected(ctx);
                 }
             }
             b'i' | b'I' | b'e' | b'E' => {
@@ -1641,7 +1687,7 @@ impl CyberdeckApp for DesktopApp {
 
     fn on_menu_select(&mut self, ctx: &mut HostContext<'_>, selected_id: Option<u16>) -> AppAction {
         match selected_id {
-            Some(1) => self.launch_selected(),
+            Some(1) => self.launch_selected(ctx),
             Some(2) => self.edit_selected_icon(),
             Some(3) => {
                 let _ = launch_command("vim /sdcard/user/aliases.ini");

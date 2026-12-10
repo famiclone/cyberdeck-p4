@@ -364,6 +364,9 @@ impl LazyBox {
     fn queue_elf_launch(&mut self, name_or_path: &str, arg: String) -> String {
         match crate::elf_loader::resolve_elf_path(name_or_path) {
             Ok(elf_path) => {
+                if let Some(reason) = crate::modbay::launch_block_reason(&elf_path) {
+                    return format!("elf: {}", reason);
+                }
                 self.pending_effect = ShellEffect::OpenElf { elf_path, arg };
                 String::new()
             }
@@ -1729,6 +1732,9 @@ impl LazyBox {
                 if cmd.contains('/') || cmd.to_ascii_lowercase().ends_with(".elf") {
                     self.queue_elf_launch(&candidate, app_arg)
                 } else if let Some(elf_path) = crate::elf_loader::try_find_elf_applet(&candidate) {
+                    if let Some(reason) = crate::modbay::launch_block_reason(&elf_path) {
+                        return format!("{}: {}", cmd, reason);
+                    }
                     self.pending_effect = ShellEffect::OpenElf {
                         elf_path,
                         arg: app_arg,

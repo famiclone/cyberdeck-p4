@@ -1342,6 +1342,53 @@ unsafe extern "C" fn host_http_request(
     }
 }
 
+unsafe extern "C" fn host_modbay_status(name_out: *mut u8, name_cap: usize) -> i32 {
+    match crate::modbay::module_name() {
+        Some(name) => {
+            if !name_out.is_null() && name_cap > 0 {
+                let n = name.len().min(name_cap);
+                ptr::copy_nonoverlapping(name.as_ptr(), name_out, n);
+                if n < name_cap {
+                    *name_out.add(n) = 0;
+                }
+            }
+            1
+        }
+        None => 0,
+    }
+}
+
+unsafe extern "C" fn host_modbay_app_available(path_ptr: *const u8, path_len: usize) -> i32 {
+    if path_ptr.is_null() || path_len == 0 {
+        return 1;
+    }
+    let Ok(path) = core::str::from_utf8(core::slice::from_raw_parts(path_ptr, path_len)) else {
+        return 1;
+    };
+    crate::modbay::app_available(path) as i32
+}
+
+unsafe extern "C" fn host_modbay_cmd(
+    cmd_ptr: *const u8,
+    cmd_len: usize,
+    out_ptr: *mut u8,
+    out_cap: usize,
+    timeout_ms: u32,
+) -> i32 {
+    if cmd_ptr.is_null() || cmd_len == 0 {
+        return crate::modbay::ERR_ARG;
+    }
+    let Ok(cmd) = core::str::from_utf8(core::slice::from_raw_parts(cmd_ptr, cmd_len)) else {
+        return crate::modbay::ERR_ARG;
+    };
+    let out: &mut [u8] = if out_ptr.is_null() || out_cap == 0 {
+        &mut []
+    } else {
+        core::slice::from_raw_parts_mut(out_ptr, out_cap)
+    };
+    crate::modbay::command(cmd, out, timeout_ms.clamp(20, 10_000))
+}
+
 static HOST_API: HostApi = HostApi {
     abi_version: ABI_VERSION,
     mem_alloc: host_mem_alloc,
@@ -1385,6 +1432,9 @@ static HOST_API: HostApi = HostApi {
     menu_open: host_menu_open,
     http_request: host_http_request,
     http_free: host_http_free,
+    modbay_status: host_modbay_status,
+    modbay_app_available: host_modbay_app_available,
+    modbay_cmd: host_modbay_cmd,
 };
 
 const ELF_MAGIC: [u8; 4] = [0x7F, b'E', b'L', b'F'];
@@ -1852,6 +1902,9 @@ impl ElfApp {
         cfg: &UserConfig,
     ) -> Result<Self> {
         let elf_path = resolve_elf_path(name_or_path)?;
+        if let Some(reason) = crate::modbay::launch_block_reason(&elf_path) {
+            bail!("{}: {}", elf_path, reason);
+        }
         let image = load_elf_image(&elf_path)?;
         let vtable = image.vtable;
         let pid = alloc_proc_pid();

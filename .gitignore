@@ -4,3 +4,4 @@
 /tmp/
 .DS_Store
 TASK_SPEC.md
+/rp2040_lab/target/

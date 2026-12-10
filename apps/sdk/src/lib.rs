@@ -1475,6 +1475,61 @@ pub mod net {
     }
 }
 
+/// Rear expansion bay modules (ABI v8+). All calls degrade gracefully on older firmware.
+pub mod modbay {
+    use super::*;
+
+    pub const ERR_NOT_CONNECTED: i32 = -1;
+    pub const ERR_TIMEOUT: i32 = -2;
+    pub const ERR_CRC: i32 = -3;
+    pub const ERR_DEVICE: i32 = -4;
+    pub const ERR_OVERFLOW: i32 = -5;
+    pub const ERR_UNSUPPORTED: i32 = -100;
+
+    #[inline]
+    fn supported() -> bool {
+        host_api().abi_version >= 8
+    }
+
+    pub fn is_connected() -> bool {
+        supported() && unsafe { (host_api().modbay_status)(core::ptr::null_mut(), 0) == 1 }
+    }
+
+    pub fn module_name() -> Option<String> {
+        if !supported() {
+            return None;
+        }
+        let mut buf = [0u8; 32];
+        let rc = unsafe { (host_api().modbay_status)(buf.as_mut_ptr(), buf.len()) };
+        if rc != 1 {
+            return None;
+        }
+        let n = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+        Some(String::from(core::str::from_utf8(&buf[..n]).unwrap_or("")))
+    }
+
+    /// `false` only for module-bound apps whose module is not connected.
+    pub fn app_available(elf_path: &str) -> bool {
+        !supported()
+            || unsafe { (host_api().modbay_app_available)(elf_path.as_ptr(), elf_path.len()) != 0 }
+    }
+
+    /// Sends one command line; returns the payload length written into `out`.
+    pub fn cmd(cmd: &str, out: &mut [u8], timeout_ms: u32) -> Result<usize, i32> {
+        if !supported() {
+            return Err(ERR_UNSUPPORTED);
+        }
+        let rc = unsafe {
+            (host_api().modbay_cmd)(cmd.as_ptr(), cmd.len(), out.as_mut_ptr(), out.len(), timeout_ms)
+        };
+        if rc >= 0 {
+            Ok(rc as usize)
+        } else {
+            Err(rc)
+        }
+    }
+}
+
 pub const fn build_vtable<A: CyberdeckApp>() -> ElfAppVTable {
     unsafe extern "C" fn create<A: CyberdeckApp>(
         api: *const HostApi,

@@ -1,0 +1,12 @@
+[package]
+name = "scope"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "scope"
+path = "src/main.rs"
+
+[dependencies]
+cyberdeck-sdk = { path = "../sdk", features = ["graphics"] }
+embedded-graphics = { version = "0.8", default-features = false }

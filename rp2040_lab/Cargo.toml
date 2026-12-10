@@ -1,0 +1,24 @@
+[package]
+name = "rp2040_lab"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+cortex-m = "0.7"
+cortex-m-rt = "0.7"
+rp2040-hal = { version = "0.10", features = ["rt", "critical-section-impl"] }
+rp2040-boot2 = "0.3"
+embedded-hal = "1.0"
+panic-halt = "0.2"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+debug = false
+
+[profile.dev]
+opt-level = 1
+
+# Standalone project (not part of the firmware or apps workspaces)
+[workspace]
